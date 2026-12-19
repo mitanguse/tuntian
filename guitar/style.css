@@ -58,6 +58,7 @@ body{
 .string-row button.done{background:rgba(94,201,138,.12);border-color:rgba(94,201,138,.45)}
 
 .hint{color:var(--dim);font-size:12.5px;line-height:1.7;margin-top:14px;padding:0 2px}
+.diag{color:var(--dim);opacity:.75;font-size:11px;line-height:1.6;margin-top:6px;padding:0 2px;font-family:ui-monospace,Consolas,"Courier New",monospace;word-break:break-all}
 
 /* ===== 曲谱 ===== */
 .seg{display:flex;gap:8px;margin-bottom:14px}

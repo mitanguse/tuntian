@@ -49,20 +49,34 @@
       micBtn.classList.add('on');
       micBtn.classList.remove('need');
       if (tunerHint) tunerHint.textContent = TUNER_HINT_DEFAULT;
+      if (tunerDiag) tunerDiag.textContent = '麦克风已开，正在听…';
+      syncCtxHint();
       return true;
     } catch (e) {
       micBtn.textContent = '点这里开麦';
       micBtn.classList.add('need');
+      const why = micFailText(e);
       if (tunerHint) {
-        tunerHint.textContent = '现在还听不到你弹的声音：点右上角「点这里开麦」并允许麦克风权限（微信内置浏览器不支持，换 Chrome / Edge / Safari 打开）。';
+        tunerHint.textContent = '现在还听不到你弹的声音：' + why + '。用 Chrome / Edge / Safari 打开本页，或在地址栏左侧允许麦克风。';
       }
+      if (tunerDiag) tunerDiag.textContent = '麦克风没开：' + why;
       if (!quiet) {
-        alert('拿不到麦克风权限。请允许浏览器使用麦克风，或换 Chrome / Edge 打开。\n' + e.message);
+        alert('拿不到麦克风权限。' + why + '\n' + (e && e.message ? e.message : ''));
       }
       return false;
     } finally {
       micBusy = false;
     }
+  }
+
+  function micFailText(e) {
+    const name = (e && e.name) || '';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return '这个浏览器不支持麦克风（多半是 QQ / 微信内置浏览器）';
+    if (name === 'NotAllowedError' || name === 'SecurityError') return '没拿到麦克风权限（被拒绝或被内置浏览器拦了）';
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return '没找到麦克风设备';
+    if (name === 'NotReadableError') return '麦克风被别的程序占用或读不到';
+    if (name === 'OverconstrainedError') return '麦克风参数不被支持';
+    return (e && e.message) || '未知错误';
   }
 
   micBtn.addEventListener('click', () => {
@@ -72,8 +86,24 @@
 
   // 浏览器自动播放策略：没手势时 AudioContext 可能是 suspended，第一次点击/触摸时恢复
   document.addEventListener('pointerdown', () => {
-    if (A.ctx && A.ctx.state === 'suspended') A.ctx.resume();
+    if (A.ctx && A.ctx.state === 'suspended') {
+      A.ctx.resume().then(() => syncCtxHint());
+    }
   }, true);
+
+  // 开麦了但 AudioContext 还卡着 → 提示点一下页面；恢复正常后把提示换回去
+  const CTX_HINT = '浏览器还卡着没出声：点一下页面任意处（或点一下下面的弦按钮）就开始听了。';
+  function syncCtxHint() {
+    if (!micOn) return;
+    setTimeout(() => {
+      if (!tunerHint) return;
+      if (A.ctx && A.ctx.state === 'suspended') {
+        if (tunerHint.textContent !== CTX_HINT) tunerHint.textContent = CTX_HINT;
+      } else if (tunerHint.textContent === CTX_HINT) {
+        tunerHint.textContent = TUNER_HINT_DEFAULT;
+      }
+    }, 400);
+  }
 
   /* ---------------- 标签切换 ---------------- */
   function route(page) {
@@ -90,6 +120,8 @@
   const noteName = $('#noteName');
   const centsText = $('#centsText');
   const needle = $('#needle');
+  const tunerDiag = $('#tunerDiag');
+  let lastDiagAt = 0;
   const tunerHint = $('#tunerHint');
   let targetString = 6;
   let autoPick = true;
@@ -126,6 +158,11 @@
     const now = performance.now();
     if (now - lastFrameAt < 40) return;
     lastFrameAt = now;
+    if (tunerDiag && now - lastDiagAt > 250) {
+      lastDiagAt = now;
+      const pct = Math.min(100, Math.round((f.rms || 0) * 400));
+      tunerDiag.textContent = `麦克风已开 · 音量 ${pct}% · 置信 ${(f.clarity || 0).toFixed(2)} · 频率 ${f.freq ? f.freq.toFixed(1) + ' Hz' : '—'}`;
+    }
     if (!f.midi || f.clarity < 0.6) {
       if (lastSignalAt && now - lastSignalAt > 1200) {
         noteName.textContent = '—';
