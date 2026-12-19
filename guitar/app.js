@@ -84,26 +84,32 @@
     ensureMic(false, true);
   });
 
-  // 浏览器自动播放策略：没手势时 AudioContext 可能是 suspended，第一次点击/触摸时恢复
-  document.addEventListener('pointerdown', () => {
+  // 手机/桌面浏览器都有自动播放策略：没手势时 AudioContext 是 suspended（麦克风开了也不出声）
+  const CTX_HINT = '浏览器还卡着没出声：点一下下面的按钮（或页面任意处）就开始听了。';
+  const startListen = $('#startListen');
+  function resumeCtx() {
     if (A.ctx && A.ctx.state === 'suspended') {
-      A.ctx.resume().then(() => syncCtxHint());
+      try { A.ctx.resume().then(() => syncCtxHint()); } catch (e) {}
     }
-  }, true);
+  }
+  ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((ev) => {
+    document.addEventListener(ev, resumeCtx, { capture: true, passive: true });
+  });
+  if (startListen) startListen.addEventListener('click', () => { resumeCtx(); A.ensureCtx(); syncCtxHint(); });
 
-  // 开麦了但 AudioContext 还卡着 → 提示点一下页面；恢复正常后把提示换回去
-  const CTX_HINT = '浏览器还卡着没出声：点一下页面任意处（或点一下下面的弦按钮）就开始听了。';
+  // 开麦了但 AudioContext 还卡着 → 提示点一下（并亮出大按钮）；恢复正常后把提示换回去
   function syncCtxHint() {
     if (!micOn) return;
-    setTimeout(() => {
-      if (!tunerHint) return;
-      if (A.ctx && A.ctx.state === 'suspended') {
-        if (tunerHint.textContent !== CTX_HINT) tunerHint.textContent = CTX_HINT;
-      } else if (tunerHint.textContent === CTX_HINT) {
-        tunerHint.textContent = TUNER_HINT_DEFAULT;
-      }
-    }, 400);
+    const suspended = !!(A.ctx && A.ctx.state !== 'running');
+    if (startListen) startListen.classList.toggle('on', suspended);
+    if (!tunerHint) return;
+    if (suspended) {
+      if (tunerHint.textContent !== CTX_HINT) tunerHint.textContent = CTX_HINT;
+    } else if (tunerHint.textContent === CTX_HINT) {
+      tunerHint.textContent = TUNER_HINT_DEFAULT;
+    }
   }
+  setInterval(() => { if (micOn) syncCtxHint(); }, 800);
 
   /* ---------------- 标签切换 ---------------- */
   function route(page) {
@@ -161,7 +167,8 @@
     if (tunerDiag && now - lastDiagAt > 250) {
       lastDiagAt = now;
       const pct = Math.min(100, Math.round((f.rms || 0) * 400));
-      tunerDiag.textContent = `麦克风已开 · 音量 ${pct}% · 置信 ${(f.clarity || 0).toFixed(2)} · 频率 ${f.freq ? f.freq.toFixed(1) + ' Hz' : '—'}`;
+      const cs = A.ctx ? A.ctx.state : 'null';
+      tunerDiag.textContent = `麦克风已开 · 音频${cs === 'running' ? '运行中' : '未启动(' + cs + ')'} · 音量 ${pct}% · 置信 ${(f.clarity || 0).toFixed(2)} · 频率 ${f.freq ? f.freq.toFixed(1) + ' Hz' : '—'}`;
     }
     if (!f.midi || f.clarity < 0.6) {
       if (lastSignalAt && now - lastSignalAt > 1200) {
