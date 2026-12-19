@@ -33,19 +33,47 @@
 
   /* ---------------- 麦克风 ---------------- */
   let micOn = false;
+  let micBusy = false;
   const micBtn = $('#micBtn');
-  micBtn.addEventListener('click', async () => {
-    if (micOn) return;
+  const TUNER_HINT_DEFAULT = '从 6 弦开始一根一根调。点弦按钮可以听标准音，指针居中且变绿就是准了。';
+
+  // quiet = true 时不弹窗（进页面自动尝试、失败只改按钮和提示）；force = 用户主动点击时不受 micBusy 阻挡
+  async function ensureMic(quiet, force) {
+    if (micOn) return true;
+    if (micBusy && !force) return false;
+    micBusy = true;
     try {
       await A.start();
       micOn = true;
       micBtn.textContent = '麦克风已开';
       micBtn.classList.add('on');
+      micBtn.classList.remove('need');
+      if (tunerHint) tunerHint.textContent = TUNER_HINT_DEFAULT;
+      return true;
     } catch (e) {
-      micBtn.textContent = '麦克风被拒绝';
-      alert('拿不到麦克风权限。请允许浏览器使用麦克风，或换 Chrome / Edge 打开。\n' + e.message);
+      micBtn.textContent = '点这里开麦';
+      micBtn.classList.add('need');
+      if (tunerHint) {
+        tunerHint.textContent = '现在还听不到你弹的声音：点右上角「点这里开麦」并允许麦克风权限（微信内置浏览器不支持，换 Chrome / Edge / Safari 打开）。';
+      }
+      if (!quiet) {
+        alert('拿不到麦克风权限。请允许浏览器使用麦克风，或换 Chrome / Edge 打开。\n' + e.message);
+      }
+      return false;
+    } finally {
+      micBusy = false;
     }
+  }
+
+  micBtn.addEventListener('click', () => {
+    if (micOn) return;
+    ensureMic(false, true);
   });
+
+  // 浏览器自动播放策略：没手势时 AudioContext 可能是 suspended，第一次点击/触摸时恢复
+  document.addEventListener('pointerdown', () => {
+    if (A.ctx && A.ctx.state === 'suspended') A.ctx.resume();
+  }, true);
 
   /* ---------------- 标签切换 ---------------- */
   function route(page) {
@@ -53,6 +81,8 @@
     $$('.page').forEach((p) => p.classList.toggle('on', p.id === 'page-' + page));
     if (page === 'progress') renderProgress();
     if (page === 'theory') renderTheory();
+    if (page === 'tuner' && !micOn) ensureMic(true);
+    if (page === 'tuner' && micOn) A.ensureCtx();
   }
   $$('#tabs button').forEach((b) => b.addEventListener('click', () => route(b.dataset.page)));
 
@@ -76,6 +106,7 @@
         targetString = t.s;
         markString();
         tunerHint.textContent = `正在调 ${t.label}，标准音 ${t.freq.toFixed(2)} Hz。慢慢拧，别一次拧太多。`;
+        A.playTone(t.freq, 1.4, null, 0.22);
       });
       row.appendChild(b);
     });
@@ -83,23 +114,29 @@
   }
   function markString() {
     $$('#stringRow button').forEach((b) => {
-      b.classList.toggle('on', Number(b.dataset.s) === targetString && !autoPick);
+      b.classList.toggle('on', Number(b.dataset.s) === targetString);
     });
   }
   buildStringRow();
 
   let lastFrameAt = 0;
+  let lastSignalAt = 0;
   A.onFrame((f) => {
     if (!micOn) return;
     const now = performance.now();
     if (now - lastFrameAt < 40) return;
     lastFrameAt = now;
     if (!f.midi || f.clarity < 0.6) {
-      if (now - lastFrameAt > 400) {
+      if (lastSignalAt && now - lastSignalAt > 1200) {
         noteName.textContent = '—';
+        centsText.textContent = '拨一下弦';
+        centsText.className = 'cents';
+        needle.setAttribute('transform', 'rotate(0 150 150)');
+        lastSignalAt = 0;
       }
       return;
     }
+    lastSignalAt = now;
     // 自动选弦：找最近的弦
     if (autoPick) {
       let bestS = targetString, bestD = 99;
